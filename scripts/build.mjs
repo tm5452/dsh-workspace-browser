@@ -8,8 +8,11 @@ const css = [read('src/browser.css'), read('src/gesture.css')].join('\n');
 const folderIcon = `data:image/svg+xml;base64,${Buffer.from(read('src/folder.svg')).toString('base64')}`;
 const sessionIcon = `data:image/svg+xml;base64,${Buffer.from(read('src/session.svg')).toString('base64')}`;
 
+const inactiveSessionIcon = 'data:image/svg+xml;base64,' + Buffer.from(read('src/session-inactive.svg')).toString('base64');
+
 const menuFolderIcon = 'data:image/svg+xml;base64,' + Buffer.from(read('src/menu-folder.svg')).toString('base64');
 const largeIconsMenuIcon = 'data:image/svg+xml;base64,' + Buffer.from(read('src/large-icons.svg')).toString('base64');
+const editMenuIcon = 'data:image/svg+xml;base64,' + Buffer.from(read('src/edit.svg')).toString('base64');
 const listMenuIcon = 'data:image/svg+xml;base64,' + Buffer.from(read('src/list-view.svg')).toString('base64');
 
 // DSH supplies React and its UI primitives through the client module loader.
@@ -24,9 +27,11 @@ window.__ModuleLoader__.load({
     const css = ${JSON.stringify(css)};
     const folderIcon = ${JSON.stringify(folderIcon)};
     const sessionIcon = ${JSON.stringify(sessionIcon)};
+    const inactiveSessionIcon = ${JSON.stringify(inactiveSessionIcon)};
     const largeIconsMenuIcon = ${JSON.stringify(largeIconsMenuIcon)};
     const menuFolderIcon = ${JSON.stringify(menuFolderIcon)};
     const listMenuIcon = ${JSON.stringify(listMenuIcon)};
+    const editMenuIcon = ${JSON.stringify(editMenuIcon)};
 ${source.trimEnd().split('\n').map(line => `    ${line}`).join('\n')}
     return { apply, inject };
   },

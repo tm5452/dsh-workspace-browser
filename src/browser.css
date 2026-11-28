@@ -449,3 +449,24 @@
 
 @keyframes dwb-notification-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .dwb-notification[data-dwb-notification] { animation: none; } }
+
+.dwb-settings {
+  width: min(400px, calc(100vw - 48px));
+  box-sizing: border-box;
+  padding: 24px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md, 12px);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  font: inherit;
+}
+.dwb-settings::backdrop { background: rgb(0 0 0 / 25%); }
+.dwb-settings h2 { margin: 0 0 24px; font-size: 18px; }
+.dwb-settings fieldset { border: 0; padding: 0; margin: 0 0 24px; }
+.dwb-settings legend { padding: 0; margin-bottom: 12px; }
+.dwb-settings label { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 24px; }
+
+.dwb-group-row { display: flex; align-items: center; gap: 2px; }
+.dwb-group-row > :first-child { flex: 1; min-width: 0; }
+.dwb-group-row .dwb-group-settings { flex: none; width: 28px; height: 28px; padding: 0; justify-content: center; }
+.dwb-group-settings img { display: block; }

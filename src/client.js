@@ -61,6 +61,7 @@ function getNewSessionButton(event) {
 
 const dictionaries = {
   zh: {
+    settings: '文件夹浏览设置', sessionOpen: '打开会话', folderOpen: '打开文件夹', singleClick: '单击', doubleClick: '双击', closeSettings: '完成',
     panel: '文件夹浏览', home: '主页', path: '工作区路径', back: '后退', forward: '前进', up: '上一级',
     ungrouped: '未分组会话', locate: '回到当前会话', createError: '暂时无法新建会话。',
     loading: '正在加载…', loadError: '暂时无法读取工作区。', openError: '暂时无法打开此会话。',
@@ -70,6 +71,7 @@ const dictionaries = {
     display: '视图选项', icons: '大图标', list: '列表', resize: '调整工作区分隔位置',
   },
   en: {
+    settings: 'Folder browser settings', sessionOpen: 'Open sessions', folderOpen: 'Open folders', singleClick: 'Single click', doubleClick: 'Double click', closeSettings: 'Done',
     panel: 'Browse folders', home: 'Home', path: 'Workspace path', back: 'Back', forward: 'Forward', up: 'Up one level',
     ungrouped: 'Ungrouped sessions', locate: 'Go to current session', createError: 'Could not start a new session.',
     loading: 'Loading…', loadError: 'Could not load workspaces.', openError: 'Could not open this session.',
@@ -203,6 +205,8 @@ function completionSource(ctx) {
   const completedWhileAway = new Set();
   const taskbar = window.dshDesktop?.taskbar;
   let taskbarColor;
+  let readTimer;
+  let readTarget;
   const hasAttention = () => document.visibilityState !== 'hidden' && document.hasFocus();
 
   function save(next, protectedIds = awaitingInteraction) {
@@ -274,18 +278,34 @@ function completionSource(ctx) {
     for (const id of next) {
       const session = sessions.byId[id];
       const removed = !session && sessions.phase === 'ready';
-      const read = focused && conversationVisible && session?.retainedBy?.mainView > 0 && !protectedIds.has(id);
-      if (!removed && !read) continue;
+      if (!removed) continue;
       next.delete(id);
       protectedIds.delete(id);
     }
     save(next, protectedIds);
     updateTaskbar(sessions, statuses, focused);
+    const current = focused && conversationVisible
+      ? Object.values(sessions.byId).find(session => session.retainedBy?.mainView > 0 && next.has(session.id))?.id
+      : undefined;
+    if (current !== readTarget) {
+      clearTimeout(readTimer);
+      readTarget = current;
+      if (current) readTimer = setTimeout(() => {
+        readTimer = undefined;
+        if (hasAttention() && panel.getSnapshot().activePanelId === null
+          && list.getSnapshot().byId[current]?.retainedBy?.mainView > 0) clearCurrent();
+        readTarget = undefined;
+      }, 3000);
+    }
   }
 
   function acknowledgeCurrent(event) {
     if (!event.isTrusted || !hasAttention() || panel.getSnapshot().activePanelId !== null) return;
     if (!(event.target instanceof Element) || !event.target.closest('[data-slot="main"]')) return;
+    clearCurrent();
+  }
+
+  function clearCurrent() {
     const active = Object.values(list.getSnapshot().byId).find(session => session.retainedBy?.mainView > 0);
     if (!active || !unread.has(active.id)) return;
     const next = new Set(unread);
@@ -302,8 +322,12 @@ function completionSource(ctx) {
     document.addEventListener('visibilitychange', sync);
     document.addEventListener('pointerdown', acknowledgeCurrent, true);
     document.addEventListener('drop', acknowledgeCurrent, true);
+    document.addEventListener('wheel', acknowledgeCurrent, { capture: true, passive: true });
+    document.addEventListener('scroll', acknowledgeCurrent, true);
     sync();
     return () => {
+      clearTimeout(readTimer);
+      readTarget = undefined;
       stops.forEach(stop => stop());
       taskbar?.setReminder?.('normal');
       window.removeEventListener('focus', sync);
@@ -311,6 +335,8 @@ function completionSource(ctx) {
       document.removeEventListener('visibilitychange', sync);
       document.removeEventListener('pointerdown', acknowledgeCurrent, true);
       document.removeEventListener('drop', acknowledgeCurrent, true);
+      document.removeEventListener('wheel', acknowledgeCurrent, true);
+      document.removeEventListener('scroll', acknowledgeCurrent, true);
     };
   });
   return {
@@ -634,11 +660,11 @@ function FolderIcon({ size }) {
   return h('img', { src: folderIcon, alt: '', width: size, height: size, draggable: false });
 }
 
-function SessionIcon({ size }) {
-  return h('span', { className: 'dwb-session-icon', style: { width: size, height: size, maskImage: `url("${sessionIcon}")` } });
+function SessionIcon({ size, active }) {
+  return h('span', { className: 'dwb-session-icon', style: { width: size, height: size, maskImage: `url("${active ? sessionIcon : inactiveSessionIcon}")` } });
 }
 
-function Browser({ t, nativeText, workspaceSource, sessionSource, view, startFolder, rememberFolder, openSession, insertBefore, toolbar, address, heading, area, panel, display, split, saveSplit, animatePage, useContextMenu, useSessionStatus, startSession, placements, savePlacement, panelSource, scheduleSource, unreadSource }) {
+function Browser({ sessionClick = 'single', folderClick = 'single', t, nativeText, workspaceSource, sessionSource, view, startFolder, rememberFolder, openSession, insertBefore, toolbar, address, heading, area, panel, display, split, saveSplit, animatePage, useContextMenu, useSessionStatus, startSession, placements, savePlacement, panelSource, scheduleSource, unreadSource }) {
   const { getTriggerProps } = useContextMenu();
   const workspaceState = useSyncExternalStore(workspaceSource.subscribe, workspaceSource.getSnapshot);
   const sessions = useSyncExternalStore(sessionSource.subscribe, sessionSource.getSnapshot);
@@ -1001,11 +1027,12 @@ function Browser({ t, nativeText, workspaceSource, sessionSource, view, startFol
       'aria-pressed': kind === 'folder' ? selectedFolder === key : undefined,
       ...getTriggerProps(menuTarget),
       onClick: event => {
-        if (kind === 'session' || event.detail === 0) activate();
-        else setSelectedFolder(key);
+        const double = (kind === 'session' ? sessionClick : folderClick) === 'double';
+        if (event.detail === 0 || (!double && event.detail === 1)) activate();
+        else if (kind === 'folder') setSelectedFolder(key);
       },
-      onDoubleClick: kind === 'folder' ? activate : undefined,
-    }, h('span', { className: 'dwb-tile-icon', 'aria-hidden': true }, h(icon, { size: display === 'list' ? 16 : 30 })),
+      onDoubleClick: (kind === 'session' ? sessionClick : folderClick) === 'double' ? activate : undefined,
+    }, h('span', { className: 'dwb-tile-icon', 'aria-hidden': true }, h(icon, { size: display === 'list' ? 16 : 30, active })),
     h('span', { className: 'dwb-label' }, label),
     h('span', { className: 'dwb-tile-status' },
       runningText && h('span', {
@@ -1077,8 +1104,28 @@ function Browser({ t, nativeText, workspaceSource, sessionSource, view, startFol
         }))));
 }
 
+function BrowserSettings({ t, preference, setPreference, onClose }) {
+  const dialog = useRef(null);
+  useEffect(() => { dialog.current.showModal(); }, []);
+  return h('dialog', { ref: dialog, className: 'dwb-settings', 'aria-label': t('settings'),
+    onClose, onClick: event => {
+      if (event.target !== dialog.current) return;
+      const box = dialog.current.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose();
+    } },
+    h('h2', null, t('settings')),
+    ...[['sessionClick', 'sessionOpen'], ['folderClick', 'folderOpen']].map(([key, label]) =>
+      h('fieldset', { key }, h('legend', null, t(label)),
+        ...['single', 'double'].map(value => h('label', { key: value },
+          h('input', { type: 'radio', name: key, value, checked: (preference[key] ?? 'single') === value,
+            onChange: () => setPreference(previous => ({ ...previous, [key]: value })) }),
+          t(value === 'single' ? 'singleClick' : 'doubleClick'))))),
+    h(Button, { onClick: onClose }, t('closeSettings')));
+}
+
 function SidebarExtension({ t, nativeText, workspaceSource, sessionSource, nativeEntry, openSession, startSession, insertBefore, useContextMenu, useSessionStatus, panelSource, scheduleSource, unreadSource }) {
   const [preference, setPreference] = useState(readPreference);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const enabled = preference.enabled === true;
   const fade = usePageFade();
   const [actions] = useState(() => ({
@@ -1213,7 +1260,13 @@ function SidebarExtension({ t, nativeText, workspaceSource, sessionSource, nativ
 
   return h(react.Fragment, null,
     menu && createPortal(h(react.Fragment, null,
-      menuItem('panel', menuFolderIcon, enabled, () => actions.setEnabled(true, list)),
+      h('div', { className: 'dwb-group-row' },
+        menuItem('panel', menuFolderIcon, enabled, () => actions.setEnabled(true, list)),
+        enabled && h(Button, {
+          className: 'dwb-group-settings', size: 'sm', role: 'menuitem',
+          title: t('settings'), 'aria-label': t('settings'),
+          onClick: () => { trigger.click(); setSettingsOpen(true); },
+        }, h('img', { src: editMenuIcon, width: 20, height: 20, alt: '', draggable: false }))),
       enabled && h(react.Fragment, null,
         h('div', { role: 'separator', className: menuSeparator?.className }),
         h('div', { role: 'presentation', className: menuLabel?.className }, t('display')),
@@ -1224,7 +1277,9 @@ function SidebarExtension({ t, nativeText, workspaceSource, sessionSource, nativ
           if (display !== 'list') animatePage(() => actions.setDisplay('list'));
         }),
       )), menuMount),
+    settingsOpen && createPortal(h(BrowserSettings, { t, preference, setPreference, onClose: () => setSettingsOpen(false) }), document.body),
     enabled && grid && createPortal(h(Browser, {
+      sessionClick: preference.sessionClick, folderClick: preference.folderClick,
       t, nativeText, workspaceSource, sessionSource, view, openSession: openConversation, insertBefore, toolbar, address, heading, area, panel, display, animatePage, useContextMenu, useSessionStatus,
       split: !trigger ? null : preference.split, saveSplit: actions.saveSplit,
       startSession, placements: preference.placements, savePlacement: actions.savePlacement, panelSource, scheduleSource, unreadSource,
