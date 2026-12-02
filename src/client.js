@@ -665,7 +665,8 @@ function SessionIcon({ size, active }) {
 }
 
 function Browser({ sessionClick = 'single', folderClick = 'single', t, nativeText, workspaceSource, sessionSource, view, startFolder, rememberFolder, openSession, insertBefore, toolbar, address, heading, area, panel, display, split, saveSplit, animatePage, useContextMenu, useSessionStatus, startSession, placements, savePlacement, panelSource, scheduleSource, unreadSource }) {
-  const { getTriggerProps } = useContextMenu();
+  // Older DSH clients expose workspace menus on their own rows only.
+  const contextMenu = useContextMenu?.();
   const workspaceState = useSyncExternalStore(workspaceSource.subscribe, workspaceSource.getSnapshot);
   const sessions = useSyncExternalStore(sessionSource.subscribe, sessionSource.getSnapshot);
   const statuses = useSessionStatus(snapshot => snapshot);
@@ -677,8 +678,9 @@ function Browser({ sessionClick = 'single', folderClick = 'single', t, nativeTex
     const ids = new Set();
     for (const task of catalog.records) {
       if (task.status !== 'active') continue;
-      for (const id of task.involvedSessionIds) ids.add(id);
-      const target = task.target.kind === 'new' ? task.lastDelivery?.targetSessionId : task.target.sessionId;
+      if (task.sessionId) ids.add(task.sessionId);
+      for (const id of task.involvedSessionIds ?? []) ids.add(id);
+      const target = task.target?.kind === 'new' ? task.lastDelivery?.targetSessionId : task.target?.sessionId;
       if (target) ids.add(target);
     }
     return ids;
@@ -1025,7 +1027,7 @@ function Browser({ sessionClick = 'single', folderClick = 'single', t, nativeTex
       'aria-current': active ? 'true' : undefined,
       'data-dwb-guide': guided ? '' : undefined,
       'aria-pressed': kind === 'folder' ? selectedFolder === key : undefined,
-      ...getTriggerProps(menuTarget),
+      ...contextMenu?.getTriggerProps(menuTarget),
       onClick: event => {
         const double = (kind === 'session' ? sessionClick : folderClick) === 'double';
         if (event.detail === 0 || (!double && event.detail === 1)) activate();
