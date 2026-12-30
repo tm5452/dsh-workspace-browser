@@ -24,6 +24,8 @@
   --dwb-control-visibility: hidden;
   --dwb-fade-duration: 42.5ms;
   --dwb-visibility-delay: 42.5ms;
+  /* Keep badges and drag markers local, at the native sidebar stacking level. */
+  isolation: isolate;
   container-type: inline-size;
   min-block-size: 0;
   position: relative;
@@ -78,7 +80,6 @@
   position: absolute;
   top: 21px;
   inset-inline-start: var(--dwb-content-start);
-  z-index: 3;
   pointer-events: none;
 }
 
@@ -179,7 +180,6 @@
   position: absolute;
   top: 19px;
   inset-inline-start: var(--dwb-tile-start);
-  z-index: 2;
   display: flex;
   gap: 1px;
 }
@@ -199,7 +199,6 @@
   translate: 0 var(--dwb-reveal-size);
   inset-inline-start: var(--dwb-tile-start);
   width: calc(100cqi - var(--dwb-tile-start) - var(--dwb-edge-end));
-  z-index: 2;
   box-sizing: border-box;
   display: flex;
   align-items: center;
