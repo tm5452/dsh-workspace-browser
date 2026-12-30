@@ -5,9 +5,7 @@ const {
   IconPinFillRegular, IconArchiveOutlineRegular, IconClockOutlineRegular,
 } = ui;
 
-// uiWorkspace already depends on session status. Schedule badges are optional:
-// Cordis renamed remote.schedule to remote:schedule in DSH 0.4.0.
-const inject = ['slots', 'locale', 'workspaces', 'sessions', 'uiSession', 'uiWorkspace', 'layout', 'remote'];
+const inject = ['slots', 'locale', 'workspaces', 'sessions', 'uiWorkspace', 'layout', 'remote'];
 const ungrouped = '';
 const defaultOptions = {};
 const emptyView = { getSnapshot: () => defaultOptions, subscribe: () => () => {} };
@@ -16,6 +14,23 @@ const unreadKey = preferenceKey + '.unread';
 const emptyPlacements = {};
 const emptySchedule = { records: [] };
 function scheduleSourceFor(ctx) {
+  // Cordis checks subservice access per plugin. Keep the catalog optional
+  // and read it only through the scope that explicitly requested it.
+  let catalog;
+  let notify;
+  for (const key of ['remote.schedule', 'remote:schedule']) {
+    ctx.inject(['remote', key], scope => {
+      const read = () => scope.remote.schedule.catalog();
+      catalog = read;
+      notify?.();
+      return () => {
+        if (catalog === read) {
+          catalog = undefined;
+          notify?.();
+        }
+      };
+    });
+  }
   let snapshot = emptySchedule;
   let revision = 0;
   return {
@@ -24,7 +39,14 @@ function scheduleSourceFor(ctx) {
       async function refresh() {
         const request = ++revision;
         try {
-          const result = await ctx.remote.schedule.catalog();
+          if (!catalog) {
+            if (snapshot !== emptySchedule) {
+              snapshot = emptySchedule;
+              listener();
+            }
+            return;
+          }
+          const result = await catalog();
           if (request !== revision || !result.ok || !Array.isArray(result.value)) return;
           snapshot = { records: result.value };
           listener();
@@ -32,6 +54,7 @@ function scheduleSourceFor(ctx) {
           // A later catalog change or reconnect retries the read.
         }
       }
+      notify = refresh;
       let stopChanged;
       try {
         stopChanged = ctx.remote.$on('schedule/changed', refresh);
@@ -42,6 +65,7 @@ function scheduleSourceFor(ctx) {
       refresh();
       return () => {
         revision++;
+        if (notify === refresh) notify = undefined;
         stopChanged?.();
         stopReset();
       };
@@ -194,7 +218,8 @@ const statusDetails = {
 
 function completionSource(ctx) {
   const list = ctx.sessions.list;
-  const status = ctx.uiSession.sessionStatus;
+  // DSH provides the status hook to root slots across both service layouts.
+  let statuses = new Map();
   const panel = ctx.layout.panelInfo;
   const listeners = new Set();
   const persistedIds = value => Array.isArray(value) ? value.filter(id => typeof id === 'string') : [];
@@ -207,7 +232,7 @@ function completionSource(ctx) {
   } catch { /* Storage may be unavailable. */ }
 
   let previous = new Map();
-  let previousTaskbarStatus = status.getSnapshot();
+  let previousTaskbarStatus = statuses;
   const pendingWhileAway = new Map();
   const completedWhileAway = new Set();
   const taskbar = window.dshDesktop?.taskbar;
@@ -265,7 +290,6 @@ function completionSource(ctx) {
 
   function sync() {
     const sessions = list.getSnapshot();
-    const statuses = status.getSnapshot();
     const focused = hasAttention();
     const conversationVisible = panel.getSnapshot().activePanelId === null;
     const next = new Set(unread);
@@ -323,7 +347,7 @@ function completionSource(ctx) {
   }
 
   ctx.effect(() => {
-    const stops = [status.subscribe(sync), list.subscribe(sync), panel.subscribe(sync), ctx.workspaces.list.subscribe(sync)];
+    const stops = [list.subscribe(sync), panel.subscribe(sync), ctx.workspaces.list.subscribe(sync)];
     window.addEventListener('focus', sync);
     window.addEventListener('blur', sync);
     document.addEventListener('visibilitychange', sync);
@@ -347,6 +371,11 @@ function completionSource(ctx) {
     };
   });
   return {
+    updateStatus(snapshot) {
+      if (snapshot === statuses) return;
+      statuses = snapshot;
+      sync();
+    },
     getSnapshot: () => unread,
     subscribe(listener) {
       listeners.add(listener);
@@ -673,12 +702,11 @@ function SessionIcon({ size, active }) {
   return h('span', { className: 'dwb-session-icon', style: { width: size, height: size, maskImage: `url("${active ? sessionIcon : inactiveSessionIcon}")` } });
 }
 
-function Browser({ sessionClick = 'single', folderClick = 'single', t, nativeText, workspaceSource, sessionSource, view, startFolder, rememberFolder, openSession, insertBefore, toolbar, address, heading, area, panel, display, split, saveSplit, animatePage, useContextMenu, useSessionStatus, startSession, placements, savePlacement, panelSource, scheduleSource, unreadSource }) {
+function Browser({ sessionClick = 'single', folderClick = 'single', t, nativeText, workspaceSource, sessionSource, view, startFolder, rememberFolder, openSession, insertBefore, toolbar, address, heading, area, panel, display, split, saveSplit, animatePage, useContextMenu, statuses, startSession, placements, savePlacement, panelSource, scheduleSource, unreadSource }) {
   // Older DSH clients expose workspace menus on their own rows only.
   const contextMenu = useContextMenu?.();
   const workspaceState = useSyncExternalStore(workspaceSource.subscribe, workspaceSource.getSnapshot);
   const sessions = useSyncExternalStore(sessionSource.subscribe, sessionSource.getSnapshot);
-  const statuses = useSessionStatus(snapshot => snapshot);
   const unread = useSyncExternalStore(unreadSource.subscribe, unreadSource.getSnapshot);
   const { activePanelId } = useSyncExternalStore(panelSource.subscribe, panelSource.getSnapshot);
   const sessionVisible = activePanelId === null;
@@ -1135,6 +1163,8 @@ function BrowserSettings({ t, preference, setPreference, onClose }) {
 }
 
 function SidebarExtension({ t, nativeText, workspaceSource, sessionSource, nativeEntry, openSession, startSession, insertBefore, useContextMenu, useSessionStatus, panelSource, scheduleSource, unreadSource }) {
+  const statuses = useSessionStatus(snapshot => snapshot);
+  useLayoutEffect(() => unreadSource.updateStatus(statuses), [unreadSource, statuses]);
   const [preference, setPreference] = useState(readPreference);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const enabled = preference.enabled === true;
@@ -1291,7 +1321,7 @@ function SidebarExtension({ t, nativeText, workspaceSource, sessionSource, nativ
     settingsOpen && createPortal(h(BrowserSettings, { t, preference, setPreference, onClose: () => setSettingsOpen(false) }), document.body),
     enabled && grid && createPortal(h(Browser, {
       sessionClick: preference.sessionClick, folderClick: preference.folderClick,
-      t, nativeText, workspaceSource, sessionSource, view, openSession: openConversation, insertBefore, toolbar, address, heading, area, panel, display, animatePage, useContextMenu, useSessionStatus,
+      t, nativeText, workspaceSource, sessionSource, view, openSession: openConversation, insertBefore, toolbar, address, heading, area, panel, display, animatePage, useContextMenu, statuses,
       split: !trigger ? null : preference.split, saveSplit: actions.saveSplit,
       startSession, placements: preference.placements, savePlacement: actions.savePlacement, panelSource, scheduleSource, unreadSource,
       startFolder: typeof preference.folder === 'string' ? preference.folder : null, rememberFolder: actions.rememberFolder,
